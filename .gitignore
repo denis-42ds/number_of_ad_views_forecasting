@@ -1,0 +1,41 @@
+# Data
+data/
+*.csv
+*.zip
+*.pkl
+*.h5
+*.npy
+
+# Models
+models/
+*.pth
+*.pt
+*.joblib
+
+# Submissions
+submissions/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+env/
+venv/
+.venv/
+
+# System
+.DS_Store
+Thumbs.db
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Scripts
+*.sh
+*.env
+.env
+
+# Logs
+logs/
