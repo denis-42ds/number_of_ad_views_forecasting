@@ -16,7 +16,11 @@ def prepare_features(df: pd.DataFrame, train_df: pd.DataFrame = None, is_train: 
     df = df.copy()
     df.columns = df.columns.str.strip()
     df['DATE'] = pd.to_datetime(df['DATE'])
-    
+
+    if train_df is not None:
+        train_df = train_df.copy()
+        train_df.columns = train_df.columns.str.strip()
+
     # --- 1. Временные признаки (учет сезонности из EDA) ---
     df['month'] = df['DATE'].dt.month
     df['day_of_week'] = df['DATE'].dt.dayofweek
