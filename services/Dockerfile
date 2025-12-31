@@ -1,20 +1,20 @@
-# Используем легковесный образ Python
 FROM python:3.10-slim
 
-# Устанавливаем рабочую директорию внутри контейнера
 WORKDIR /app
 
-# Копируем файл зависимостей
-COPY requirements.txt .
-
-# Устанавливаем библиотеки
+# Копируем зависимости и устанавливаем их
+COPY services/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Копируем весь исходный код проекта в контейнер
-COPY . .
+# Копируем необходимые модули и данные, соблюдая структуру
+COPY src/ ./src/
+COPY models/ ./models/
+COPY assets/ ./assets/
+COPY services/app/ ./services/app/
 
-# Открываем порт 8000 для доступа к API
+# Добавляем корень в PYTHONPATH, чтобы Python видел модуль src
+ENV PYTHONPATH="/"
+
 EXPOSE 8000
 
-# Команда для запуска веб-сервиса при старте контейнера
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "services.app.ad_app:app", "--host", "0.0.0.0", "--port", "8000"]
