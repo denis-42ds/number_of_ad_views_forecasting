@@ -42,7 +42,9 @@ number_of_ad_views_forecasting/
 │   └── train_final.py             # Train on the full dataset and save the result file
 ├── services/                      # Application code
 │   ├── app
-│   │   └── main.py                # FastAPI server (API endpoint)
+│   │   └── ad_app.py              # FastAPI server (API endpoint)
+│   ├── tests
+│   │   └── test_api.py            # Automated tests to verify the API and model integration
 │   ├── Dockerfile                 # Instructions for containerization
 │   └── requirements.txt           # List of dependencies
 ├── LICENSE                        # Apache License 2.0
@@ -54,11 +56,11 @@ number_of_ad_views_forecasting/
 ### Using Docker (Recommended)
 1. **Build the image:**
     ```bash
-    docker build -t tg-reach-api .
+    docker build -t tg-predictor -f services/Dockerfile .
     ```
 2. **Run the container:**
     ```bash
-    docker run -p 8000:8000 tg-reach-api
+    docker run -p 8000:8000 tg-predictor
     ```
 
 ### Local Development
@@ -86,8 +88,16 @@ Once the server is running, you can access the interactive Swagger documentation
 **Example Response:**
     ```json
     {
-      "predicted_views": 12500
+    "predicted_views": 14500,
+    "model_version": "v1"
     }
+    ```
+
+## Testing
+Run automated tests to verify the API and model integration:
+
+    ```Bash
+    pytest services/tests/test_api.py
     ```
 
 ## Implementation Details
@@ -96,6 +106,8 @@ Once the server is running, you can access the interactive Swagger documentation
 - **Model:** We utilize a Gradient Boosting approach (CatBoost) which is highly effective for tabular data with categorical variables.
 - **Validation:** Performance is measured by comparing real vs. predicted views on a hold-out test set.
 
+## License
+Apache License 2.0
 
 ## Exploratory Data Analysis Details
 
