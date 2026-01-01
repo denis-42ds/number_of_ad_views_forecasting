@@ -5,9 +5,11 @@ data/
 *.pkl
 *.h5
 *.npy
+*.json
 
 # Models
 models/
+catboost_info/
 *.pth
 *.pt
 *.joblib
