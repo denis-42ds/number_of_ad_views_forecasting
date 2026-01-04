@@ -7,77 +7,103 @@ import pandas as pd
 from pathlib import Path
 from dotenv import load_dotenv
 from telethon.sync import TelegramClient
-from telethon.errors import FloodWaitError
 from telethon.tl.functions.channels import GetFullChannelRequest
+from telethon.errors import FloodWaitError
 
-from config import DATA_DIR
-
-logging.basicConfig(format='%(asctime)s - %(levelname)s - %(message)s', level=logging.INFO)
+logging.basicConfig(
+    format='%(asctime)s - %(levelname)s - %(message)s', 
+    level=logging.INFO
+)
 load_dotenv()
 
-def get_channel_subscribers(dfs_list, output_path=DATA_DIR / 'channel_subscribers.csv'):
-    """
-    dfs_list: список из [train_df, test_df]
-    output_path: путь к кеш-файлу
-    """
+def run_parser(input_files, output_path='data/channel_subscribers.csv', limit=None):
     api_id = os.getenv("API_TG_APP_ID")
     api_hash = os.getenv("API_TG_APP_HASH")
     
     if not api_id or not api_hash:
-        raise ValueError("API_TG_APP_ID или API_TG_APP_HASH не найдены в .env")
+        print("❌ Ошибка: API_TG_APP_ID или API_TG_APP_HASH не заданы в .env файле!")
+        return
 
-    # 1. Собираем все уникальные каналы из всех датасетов
-    all_unique_channels = pd.concat([df['CHANNEL_NAME'] for df in dfs_list]).unique()
-    logging.info(f"Найдено уникальных каналов в данных: {len(all_unique_channels)}")
-
-    # 2. Загружаем существующий прогресс, чтобы не парсить дважды
-    if Path(output_path).exists():
-        existing_stats = pd.read_csv(output_path)
-        # Оставляем только те, где subscribers не NaN
-        existing_stats = existing_stats.dropna(subset=['subscribers'])
-        channel_stats = dict(zip(existing_stats['CHANNEL_NAME'], existing_stats['subscribers']))
-        logging.info(f"Загружено из кеша: {len(channel_stats)} каналов")
-    else:
-        channel_stats = {}
-
-    # Определяем, какие каналы еще нужно спарсить
-    channels_to_parse = [c for c in all_unique_channels if c not in channel_stats]
+    # Собираем каналы и сортируем по частоте (сначала важные)
+    print("📊 Анализ входных данных...")
+    all_names = []
+    for f in input_files:
+        df = pd.read_csv(f)
+        df.columns = df.columns.str.strip()
+        all_names.append(df['CHANNEL_NAME'])
     
-    if not channels_to_parse:
-        logging.info("Все каналы уже есть в базе.")
-        return pd.DataFrame(list(channel_stats.items()), columns=['CHANNEL_NAME', 'subscribers'])
+    combined = pd.concat(all_names)
+    counts = combined.value_counts()
+    all_unique_channels = counts.index.tolist()
+    
+    # 1. Загружаем существующий прогресс
+    channel_stats = {}
+    if Path(output_path).exists():
+        existing = pd.read_csv(output_path)
+        # ОЧЕНЬ ВАЖНО: берем только те, где парсинг прошел успешно
+        success_df = existing.dropna(subset=['subscribers'])
+        channel_stats = dict(zip(success_df['CHANNEL_NAME'], success_df['subscribers']))
+        print(f"✅ В кеше уже есть данные по {len(channel_stats)} каналам.")
 
-    logging.info(f"Нужно спарсить: {len(channels_to_parse)} каналов")
+    # 2. Формируем список на парсинг: 
+    # Берем уникальные из файлов, исключаем те, что уже в channel_stats
+    to_parse = [c for c in all_unique_channels if c not in channel_stats]
+    
+    # 3. Применяем лимит на НОВЫЙ запуск (например, еще 500 штук)
+    to_parse = to_parse[:limit]
+    
+    if not to_parse:
+        print("🎉 Все каналы из выбранного лимита уже спарсены!")
+        return
 
-    # 3. Работа с Telegram API
-    # session_name создаст файл .session в корне — не удаляй его, чтобы не логиниться каждый раз
+    print(f"🚀 Начинаем новый раунд: нужно получить данные для {len(to_parse)} каналов...")
+
     with TelegramClient('hackathon_session', api_id, api_hash) as client:
-        for i, channel in enumerate(channels_to_parse):
+        for i, channel in enumerate(to_parse):
             try:
-                # Очистка юзернейма (на случай если в данных есть https://t.me/...)
                 clean_name = channel.replace('https://t.me/', '').replace('@', '').strip()
                 
-                full_channel = client(GetFullChannelRequest(clean_name))
-                subs = full_channel.full_chat.participants_count
+                # Добавим обработку на случай, если канал — это числовой ID (бывает в данных)
+                if clean_name.isdigit():
+                    logging.warning(f"Пропуск {channel}: числовые ID не поддерживаются парсером.")
+                    continue
+
+                full = client(GetFullChannelRequest(clean_name))
+                subs = full.full_chat.participants_count
                 channel_stats[channel] = subs
                 
-                logging.info(f"[{i+1}/{len(channels_to_parse)}] {channel}: {subs} subs")
+                logging.info(f"[{i+1}/{len(to_parse)}] {channel}: {subs} subs")
                 
-                # Сохраняем промежуточный результат каждые 10 каналов (на случай вылета)
-                if i % 10 == 0:
-                    pd.DataFrame(list(channel_stats.items()), 
-                                columns=['CHANNEL_NAME', 'subscribers']).to_csv(output_path, index=False)
+                # Сохраняем сразу, чтобы при сбое данные не потерялись
+                pd.DataFrame(list(channel_stats.items()), 
+                            columns=['CHANNEL_NAME', 'subscribers']).to_csv(output_path, index=False)
                 
-                time.sleep(2) # Увеличил задержку для безопасности
+                # Увеличим паузу до 3.5 секунд, чтобы "отдохнуть" от прошлого бана
+                time.sleep(3.5) 
 
             except FloodWaitError as e:
-                logging.warning(f"Заснули на {e.seconds} секунд (FloodWait)")
+                print(f"⚠️ Поймали FloodWait: Телеграм просит подождать {e.seconds} секунд.")
+                # Если ждать больше 10 минут — лучше выйти и запустить позже
+                if e.seconds > 600:
+                    print("Слишком долгий бан, завершаем текущий сеанс...")
+                    break
                 time.sleep(e.seconds)
             except Exception as e:
-                logging.error(f"Не удалось спарсить {channel}: {e}")
-                channel_stats[channel] = None # Чтобы не пытаться снова в этом запуске
+                logging.error(f"Ошибка {channel}: {e}")
 
-    # Финальное сохранение
-    stats_df = pd.DataFrame(list(channel_stats.items()), columns=['CHANNEL_NAME', 'subscribers'])
-    stats_df.to_csv(output_path, index=False)
-    return stats_df
+    # Финальный сейв
+    pd.DataFrame(list(channel_stats.items()), 
+                columns=['CHANNEL_NAME', 'subscribers']).to_csv(output_path, index=False)
+    print(f"🏁 Готово! Данные сохранены в {output_path}")
+
+if __name__ == "__main__":
+    # Укажи пути к своим файлам
+    train_path = 'data/doc-1766653704.csv'
+    test_path = 'data/doc-1767096780.csv'
+    
+    # Запускаем для первых 1000 самых важных каналов
+    run_parser([train_path, test_path], limit=1000)
+
+
+
+
