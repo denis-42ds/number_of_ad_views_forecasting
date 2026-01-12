@@ -141,3 +141,81 @@ def prepare_features_upd(df: pd.DataFrame, train_df: pd.DataFrame = None, is_tra
     
     target = df[target_col] if target_col in df.columns else None
     return df[features], target
+
+def calculate_channel_aggregates(df: pd.DataFrame, train_df: pd.DataFrame = None, is_train: bool = True):
+    """Считает расширенные статистики по каналам."""
+    ref_df = df if is_train else train_df
+    
+    # Считаем базовые статистики
+    stats = ref_df.groupby('CHANNEL_NAME').agg({
+        'VIEWS': ['mean', 'std', 'min', 'max', 'median', 'count'],
+        'CPM': ['mean', 'std']
+    })
+    
+    # Плоские названия колонок
+    stats.columns = [f'ch_{col[0]}_{col[1]}' for col in stats.columns]
+    
+    # Коэффициент вариации (стабильность охватов)
+    stats['ch_views_cv'] = stats['ch_VIEWS_std'] / (stats['ch_VIEWS_mean'] + 1e-8)
+    
+    # Глобальные медианы для заполнения новых каналов
+    global_stats = {col: ref_df['VIEWS'].median() if 'VIEWS' in col else ref_df['CPM'].mean() 
+                    for col in stats.columns}
+    
+    return stats, global_stats
+
+def prepare_features_imp(df: pd.DataFrame, train_df: pd.DataFrame = None, is_train: bool = True) -> pd.DataFrame:
+    df = df.copy()
+    df.columns = df.columns.str.strip()
+    df['DATE'] = pd.to_datetime(df['DATE'])
+    
+    # --- 1. Временные признаки ---
+    df['month'] = df['DATE'].dt.month
+    df['day_of_week'] = df['DATE'].dt.dayofweek
+    df['quarter'] = df['DATE'].dt.quarter
+    df['is_weekend'] = df['day_of_week'].isin([5, 6]).astype(int)
+    
+    # Циклические признаки
+    df['month_sin'] = np.sin(2 * np.pi * df['month'] / 12)
+    df['month_cos'] = np.cos(2 * np.pi * df['month'] / 12)
+    df['day_sin'] = np.sin(2 * np.pi * df['day_of_week'] / 7)
+    df['day_cos'] = np.cos(2 * np.pi * df['day_of_week'] / 7)
+    
+    start_dt = pd.to_datetime(START_POINT)
+    df['days_passed'] = (df['DATE'] - start_dt).dt.days
+    df['date_trend'] = (df['DATE'] - start_dt).dt.days / 365.0
+
+    # --- 2. Агрегаты каналов ---
+    stats_df, global_stats = calculate_channel_aggregates(df, train_df, is_train)
+    
+    # Джойним статистики
+    df = df.merge(stats_df, on='CHANNEL_NAME', how='left')
+    
+    # Заполняем пропуски для новых каналов
+    for col, val in global_stats.items():
+        df[col] = df[col].fillna(val)
+
+    # --- 3. Interaction Features (Взаимодействия) ---
+    # CPM относительно среднего по каналу
+    df['cpm_ratio_to_channel'] = df['CPM'] / (df['ch_CPM_mean'] + 1e-5)
+    df['cpm_diff_channel'] = df['CPM'] - df['ch_CPM_mean']
+    
+    # Эффективность (прокси на "качество" канала)
+    df['views_per_cpm_estimate'] = df['ch_VIEWS_median'] / (df['CPM'] + 1)
+    
+    # --- 4. Rolling Features (упрощенная версия для соревнования) ---
+    # В реальном времени сложно, поэтому берем медиану канала как базовый "уровень"
+    df['rolling_views_proxy'] = df['ch_VIEWS_median'] 
+
+    # --- 5. Список признаков для обучения ---
+    # Удаляем CHANNEL_NAME из списка, если используем его только для группировок, 
+    # но CatBoost умеет с ним работать, так что оставим.
+    features = [
+        'CPM', 'CHANNEL_NAME', 'month_sin', 'month_cos', 'day_sin', 'day_cos',
+        'is_weekend', 'days_passed', 'date_trend', 'quarter',
+        'ch_VIEWS_median', 'ch_VIEWS_count', 'ch_views_cv',
+        'cpm_ratio_to_channel', 'cpm_diff_channel', 'views_per_cpm_estimate'
+    ]
+    
+    target = df['VIEWS'] if 'VIEWS' in df.columns else None
+    return df[features], target
