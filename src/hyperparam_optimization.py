@@ -39,34 +39,36 @@ def run_optuna_search(X_train, y_train_log, X_val, y_val_log, n_trials=30):
     joblib.dump(study.best_params, MODELS_DIR / "best_params.pkl")
     return study
 
-def run_optuna_search_imp(X_train, y_train_log, X_val, y_val_log, n_trials=50):
+def run_optuna_search_imp(X_train, y_train_log, X_val, y_val_log, n_trials=30):
     def objective(trial):
         params = {
-            "iterations": trial.suggest_int("iterations", 1500, 3000),
-            "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.15, log=True),
-            "depth": trial.suggest_int("depth", 6, 11),
-            "l2_leaf_reg": trial.suggest_float("l2_leaf_reg", 0.1, 20.0, log=True),
-            "random_strength": trial.suggest_float("random_strength", 1e-3, 10.0, log=True),
+            "iterations": trial.suggest_int("iterations", 1000, 2500),
+            "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.2, log=True),
+            "depth": trial.suggest_int("depth", 5, 10),
+            "l2_leaf_reg": trial.suggest_float("l2_leaf_reg", 1.0, 10.0, log=True),
+            "random_strength": trial.suggest_float("random_strength", 1e-2, 5.0, log=True),
             "bagging_temperature": trial.suggest_float("bagging_temperature", 0.0, 1.0),
             "border_count": trial.suggest_int("border_count", 128, 255),
-            # Важно для стабильности на выбросах:
-            "bootstrap_type": trial.suggest_categorical("bootstrap_type", ["Bayesian", "MVS"]),
-            "loss_function": "MAE", # Обучаемся минимизировать MAE напрямую
+            # Huber - отличный компромисс между MAE и MSE для данных с выбросами
+            "loss_function": "Huber:delta=1.0", 
             "eval_metric": "MAE",
             "random_state": RANDOM_STATE,
             "verbose": False,
-            "allow_writing_files": False
+            "allow_writing_files": False,
+            "cat_features": ['CHANNEL_NAME'] 
         }
         
-        if params["bootstrap_type"] == "MVS":
-            params["subsample"] = trial.suggest_float("subsample", 0.5, 1.0)
+        # Опционально: MVS сэмплинг
+        bootstrap = trial.suggest_categorical("bootstrap_type", ["Bayesian", "MVS"])
+        params["bootstrap_type"] = bootstrap
+        if bootstrap == "MVS":
+            params["subsample"] = trial.suggest_float("subsample", 0.6, 1.0)
 
         model = CatBoostRegressor(**params)
         model.fit(
             X_train, y_train_log,
             eval_set=(X_val, y_val_log),
-            early_stopping_rounds=100,
-            cat_features=['CHANNEL_NAME']
+            early_stopping_rounds=100
         )
 
         preds = model.predict(X_val)
