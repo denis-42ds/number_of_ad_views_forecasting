@@ -3,6 +3,8 @@
 import numpy as np
 import pandas as pd
 from sklearn.model_selection import KFold
+from sklearn.decomposition import TruncatedSVD
+from sklearn.feature_extraction.text import TfidfVectorizer
 
 try:
     from src.config import START_POINT, RANDOM_STATE, CV_FOLDS
@@ -164,6 +166,45 @@ def calculate_channel_aggregates(df: pd.DataFrame, train_df: pd.DataFrame = None
     
     return stats, global_stats
 
+def extract_text_features(df, n_components=5):
+    """
+    Вытаскивает тематические компоненты из названий и (если есть) описаний.
+    Даже по названиям (play_standoff, auto_zakaz) TF-IDF поймет тематику.
+    """
+    # Создаем текстовое поле. Пока используем CHANNEL_NAME, очищая его от мусора
+    text_data = df['CHANNEL_NAME'].str.replace(r'[@_]', ' ', regex=True).fillna('')
+    
+    tfidf = TfidfVectorizer(max_features=500, min_df=2)
+    tfidf_matrix = tfidf.fit_transform(text_data)
+    
+    # Сжимаем до 5 главных тематик (LSA)
+    svd = TruncatedSVD(n_components=n_components, random_state=RANDOM_STATE)
+    text_features = svd.fit_transform(tfidf_matrix)
+    
+    cols = [f'topic_{i}' for i in range(n_components)]
+    return pd.DataFrame(text_features, columns=cols, index=df.index)
+
+def process_text_globally(full_df: pd.DataFrame, n_components=5) -> pd.DataFrame:
+    """
+    Генерирует топики для всего датасета сразу, чтобы обеспечить консистентность.
+    Возвращает DataFrame с колонками topic_0 ... topic_N.
+    """
+    # Очистка текста
+    text_data = full_df['CHANNEL_NAME'].str.replace(r'[@_]', ' ', regex=True).fillna('')
+    
+    # TF-IDF
+    tfidf = TfidfVectorizer(max_features=1000, min_df=5, analyzer='word', token_pattern=r'(?u)\b\w\w+\b')
+    tfidf_matrix = tfidf.fit_transform(text_data)
+    
+    # SVD (LSA)
+    svd = TruncatedSVD(n_components=n_components, random_state=42)
+    text_features = svd.fit_transform(tfidf_matrix)
+    
+    cols = [f'topic_{i}' for i in range(n_components)]
+    topic_df = pd.DataFrame(text_features, columns=cols, index=full_df.index)
+    
+    return topic_df
+
 def prepare_features_imp(df: pd.DataFrame, train_df: pd.DataFrame = None, is_train: bool = True) -> pd.DataFrame:
     df = df.copy()
     df.columns = df.columns.str.strip()
@@ -199,23 +240,38 @@ def prepare_features_imp(df: pd.DataFrame, train_df: pd.DataFrame = None, is_tra
     # CPM относительно среднего по каналу
     df['cpm_ratio_to_channel'] = df['CPM'] / (df['ch_CPM_mean'] + 1e-5)
     df['cpm_diff_channel'] = df['CPM'] - df['ch_CPM_mean']
-    
+    # Насколько канал "аномальный" (разброс просмотров)
+    df['is_volatile'] = (df['ch_views_cv'] > 1.5).astype(int)
     # Эффективность (прокси на "качество" канала)
     df['views_per_cpm_estimate'] = df['ch_VIEWS_median'] / (df['CPM'] + 1)
+    # Новая фича: насколько CPM отличается от "нормы" (Z-score proxy)
+    df['cpm_z_score'] = (df['CPM'] - df['ch_CPM_mean']) / (df['CPM'] + 10)
     
     # --- 4. Rolling Features (упрощенная версия для соревнования) ---
     # В реальном времени сложно, поэтому берем медиану канала как базовый "уровень"
-    df['rolling_views_proxy'] = df['ch_VIEWS_median'] 
+    df['rolling_views_proxy'] = df['ch_VIEWS_median']
 
     # --- 5. Список признаков для обучения ---
-    # Удаляем CHANNEL_NAME из списка, если используем его только для группировок, 
-    # но CatBoost умеет с ним работать, так что оставим.
-    features = [
+
+    base_features = [
         'CPM', 'CHANNEL_NAME', 'month_sin', 'month_cos', 'day_sin', 'day_cos',
-        'is_weekend', 'days_passed', 'date_trend', 'quarter',
-        'ch_VIEWS_median', 'ch_VIEWS_count', 'ch_views_cv',
-        'cpm_ratio_to_channel', 'cpm_diff_channel', 'views_per_cpm_estimate'
+        'is_weekend', 'day_of_week', 'days_passed', 'date_trend', 'quarter',
+        'ch_VIEWS_median', 'ch_VIEWS_count', 'ch_views_cv', 'cpm_ratio_to_channel',
+        'cpm_diff_channel', 'views_per_cpm_estimate', 'is_volatile', 'cpm_z_score'
     ]
     
+    # Автоматически подхватываем topic_0, topic_1 и т.д., если они были добавлены снаружи
+    topic_cols = [c for c in df.columns if c.startswith('topic_')]
+    final_features = base_features + topic_cols
+
     target = df['VIEWS'] if 'VIEWS' in df.columns else None
-    return df[features], target
+
+    # Проверка на наличие колонок
+    missing_cols = set(final_features) - set(df.columns)
+    if missing_cols:
+        print(f"Warning: Missing columns {missing_cols}, filling with 0")
+        for c in missing_cols:
+            df[c] = 0
+    
+    return df[final_features], target
+
