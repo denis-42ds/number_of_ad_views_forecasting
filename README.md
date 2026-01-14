@@ -96,7 +96,7 @@ Once the server is running, you can access the interactive Swagger documentation
 ## Testing
 Run automated tests to verify the API and model integration:
 
-    ```Bash
+    ```bash
     pytest services/tests/test_api.py
     ```
 
