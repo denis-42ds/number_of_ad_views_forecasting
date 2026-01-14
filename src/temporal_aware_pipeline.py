@@ -6,17 +6,16 @@
 """
 
 import sys
-import pandas as pd
 import numpy as np
+import pandas as pd
 from pathlib import Path
 from datetime import datetime
-
+from sklearn.model_selection import KFold
+from catboost import CatBoostRegressor, Pool
+from sklearn.metrics import mean_absolute_error, mean_squared_error
 sys.path.append(str(Path(__file__).parent / 'src'))
 
 from config import TRAIN_DATA_PATH, TEST_DATA_PATH, SUBMISSIONS_DIR, MODELS_DIR, RANDOM_STATE, CV_FOLDS
-from catboost import CatBoostRegressor, Pool
-from sklearn.model_selection import KFold
-from sklearn.metrics import mean_absolute_error, mean_squared_error
 
 def prepare_features_temporal_robust(df: pd.DataFrame, 
                                      global_stats: dict = None,
