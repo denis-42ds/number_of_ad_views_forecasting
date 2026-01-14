@@ -5,3 +5,4 @@ numpy==1.26.3
 catboost==1.2.2
 scikit-learn==1.4.0
 python-multipart==0.0.6
+email-validator==2.3.0
