@@ -6,19 +6,17 @@
 """
 
 import sys
-import pandas as pd
 import numpy as np
+import pandas as pd
 from pathlib import Path
 from datetime import datetime
+from sklearn.model_selection import KFold
+from catboost import CatBoostRegressor, Pool
 
 sys.path.append(str(Path(__file__).parent / 'src'))
 
 from config import TRAIN_DATA_PATH, TEST_DATA_PATH, SUBMISSIONS_DIR, RANDOM_STATE
-from catboost import CatBoostRegressor, Pool
-from sklearn.model_selection import KFold
-
-# Импортируем функцию генерации признаков
-from temporal_aware_pipeline import prepare_features_temporal_robust
+from temporal_aware_pipeline import prepare_features_temporal_robust, compute_global_stats
 
 def train_model_with_params(X_train, y_train, cat_features, params_name):
     """Обучает модель с разными гиперпараметрами."""
@@ -127,11 +125,15 @@ def run_ensemble_pipeline():
     
     print(f"Train: {train.shape}")
     print(f"Test:  {test.shape}")
-    
+
+    # Вычисляем глобальные статистики из трейна
+    print("\n📊 Computing global statistics from train...")
+    global_stats = compute_global_stats(train)
+
     # Признаки
     print("\n🔧 Generating features...")
-    X_train, y_train = prepare_features_temporal_robust(train, is_train=True)
-    X_test, _ = prepare_features_temporal_robust(test, train_df=train, is_train=False)
+    X_train, y_train = prepare_features_temporal_robust(df=train, global_stats=None, is_train=True)
+    X_test, _ = prepare_features_temporal_robust(df=test, global_stats=global_stats, is_train=False)
     
     print(f"Features: {X_train.shape[1]}")
     
