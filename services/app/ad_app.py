@@ -2,22 +2,23 @@
 
 """
 Telegram Ad Reach Prediction API - Version 2.0
-Обновлено для работы с новой моделью (temporal-aware pipeline)
+Updated for new model (temporal-aware pipeline)
 """
 
 import sys
 import json
-import logging
 import pickle
+import logging
 import numpy as np
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, validator
-from catboost import CatBoostRegressor
 from pathlib import Path
 from datetime import datetime
+from catboost import CatBoostRegressor
+from contextlib import asynccontextmanager
+from fastapi.responses import JSONResponse
+from fastapi import FastAPI, HTTPException
 from typing import Optional, List, Dict, Any
+from pydantic import BaseModel, Field, field_validator
 
 # Настройка логирования
 logging.basicConfig(
@@ -34,36 +35,6 @@ ASSETS_DIR = BASE_DIR / 'assets'
 # Добавляем src в путь
 sys.path.insert(0, str(BASE_DIR))
 
-app = FastAPI(
-    title="📊 Telegram Ad Reach Predictor API",
-    description="""
-    REST API for predicting Telegram advertisement reach (VIEWS) based on:
-    - **CPM** (Cost Per Mille)
-    - **Channel name**
-    - **Publication date**
-    
-    The model uses advanced ML techniques including:
-    - CatBoost Gradient Boosting
-    - Bayesian Target Encoding
-    - Temporal feature engineering
-    - Robust scaling for rare channels
-    
-    ## Accuracy
-    - Cross-Validation MAE: ~736 views
-    - Handles both known and unknown channels
-    - Temporal-aware predictions
-    """,
-    version="2.0.0",
-    contact={
-        "name": "API Support",
-        "email": "support@example.com"
-    },
-    license_info={
-        "name": "Apache 2.0",
-        "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
-    }
-)
-
 # Глобальные переменные
 model: Optional[CatBoostRegressor] = None
 global_stats: Optional[Dict] = None
@@ -79,7 +50,7 @@ class PredictionRequest(BaseModel):
         ge=0.01, 
         le=10000,
         description="Cost Per Mille (price for 1000 views) in currency units",
-        example=250.5
+        json_schema_extra={"example": 250.5}
     )
     
     channel: str = Field(
@@ -87,29 +58,29 @@ class PredictionRequest(BaseModel):
         min_length=1,
         max_length=200,
         description="Telegram channel identifier (with or without @)",
-        example="@tech_news"
+        json_schema_extra={"example": "@tech_news"}
     )
     
     date: str = Field(
         ..., 
         description="Publication date in YYYY-MM-DD format",
-        example="2025-01-20",
-        pattern=r'^\d{4}-\d{2}-\d{2}$' # regex
+        pattern=r'^\d{4}-\d{2}-\d{2}$',
+        json_schema_extra={"example": "2025-01-20"}
     )
 
-    @validator("channel")
+    @field_validator("channel")
+    @classmethod
     def normalize_channel(cls, v):
         """Нормализует название канала."""
-        # Убираем @ если есть, делаем lowercase
         return v.strip().lower().replace('@', '')
     
-    @validator("date")
+    @field_validator("date")
+    @classmethod
     def validate_date_range(cls, v):
         """Проверяет что дата в разумном диапазоне."""
         try:
             date_obj = datetime.strptime(v, "%Y-%m-%d")
             
-            # Проверка диапазона (не раньше 2020, не позже 2030)
             if date_obj.year < 2020 or date_obj.year > 2030:
                 raise ValueError("Date must be between 2020 and 2030")
             
@@ -123,29 +94,31 @@ class PredictionResponse(BaseModel):
     predicted_views: int = Field(
         ...,
         description="Predicted number of views (ad reach)",
-        example=14500
+        json_schema_extra={"example": 14500}
     )
     
     confidence_interval: Optional[Dict[str, int]] = Field(
         None,
         description="95% confidence interval (if available)",
-        example={"lower": 12000, "upper": 17000}
+        json_schema_extra={"example": {"lower": 12000, "upper": 17000}}
     )
     
     channel_info: Dict[str, Any] = Field(
         ...,
         description="Information about the channel",
-        example={
-            "is_known": True,
-            "frequency": "frequent",
-            "historical_median": 15000
+        json_schema_extra={
+            "example": {
+                "is_known": True,
+                "frequency": "frequent",
+                "historical_median": 15000
+            }
         }
     )
     
     model_version: str = Field(
         ...,
         description="Model version used for prediction",
-        example="temporal_aware_v2"
+        json_schema_extra={"example": "temporal_aware_v2"}
     )
 
 class BatchPredictionRequest(BaseModel):
@@ -153,8 +126,8 @@ class BatchPredictionRequest(BaseModel):
     
     predictions: List[PredictionRequest] = Field(
         ...,
-        min_items=1,
-        max_items=100,
+        min_length=1,
+        max_length=100,
         description="List of prediction requests (max 100)"
     )
 
@@ -169,13 +142,14 @@ class HealthResponse(BaseModel):
 
 # ============== STARTUP/SHUTDOWN ==============
 
-@app.on_event("startup")
-async def load_model_and_stats():
-    """Загрузка модели и статистик при старте."""
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Lifespan context manager для FastAPI."""
+    # Startup
     global model, global_stats, model_info
     
     logger.info("🚀 Starting Telegram Ad Predictor API...")
-
+    
     # 1. Загрузка модели
     try:
         model_files = list(MODELS_DIR.glob("temporal_aware_*.cbm"))
@@ -183,33 +157,29 @@ async def load_model_and_stats():
         if not model_files:
             logger.error(f"❌ No model files found in {MODELS_DIR}")
             logger.warning("⚠️  API will start but /predict will fail")
-            return
-        
-        # Берем последнюю по времени создания
-        latest_model_path = max(model_files, key=lambda p: p.stat().st_mtime)
-        
-        model = CatBoostRegressor()
-        model.load_model(str(latest_model_path))
-        
-        model_info = {
-            "filename": latest_model_path.name,
-            "loaded_at": datetime.now().isoformat(),
-            "file_size_mb": round(latest_model_path.stat().st_size / (1024**2), 2),
-            "n_features": model.feature_count_ if hasattr(model, 'feature_count_') else None
-        }
-        
-        logger.info(f"✅ Model loaded: {latest_model_path.name}")
+        else:
+            latest_model_path = max(model_files, key=lambda p: p.stat().st_mtime)
+            
+            model = CatBoostRegressor()
+            model.load_model(str(latest_model_path))
+            
+            model_info = {
+                "filename": latest_model_path.name,
+                "loaded_at": datetime.now().isoformat(),
+                "file_size_mb": round(latest_model_path.stat().st_size / (1024**2), 2),
+                "n_features": model.feature_count_ if hasattr(model, 'feature_count_') else None
+            }
+            
+            logger.info(f"✅ Model loaded: {latest_model_path.name}")
         
     except Exception as e:
         logger.error(f"❌ Failed to load model: {e}")
-        raise
 
     # 2. Загрузка глобальных статистик
     try:
         stats_path = ASSETS_DIR / "global_stats.pkl"
         
         if not stats_path.exists():
-            # Fallback на JSON если есть
             stats_path_json = ASSETS_DIR / "global_stats.json"
             if stats_path_json.exists():
                 with open(stats_path_json, 'r') as f:
@@ -217,7 +187,6 @@ async def load_model_and_stats():
                 logger.info("✅ Global statistics loaded from JSON")
             else:
                 logger.warning(f"⚠️  Stats file not found. Using minimal fallback.")
-                # Минимальный fallback
                 global_stats = {
                     'global_views_mean': 1000,
                     'global_views_median': 250,
@@ -233,29 +202,49 @@ async def load_model_and_stats():
         
     except Exception as e:
         logger.error(f"❌ Failed to load statistics: {e}")
-        # Устанавливаем пустые статистики
         global_stats = {
             'global_views_mean': 1000,
             'global_views_median': 250
         }
 
     logger.info("🎉 API ready to serve predictions!")
-
-@app.on_event("shutdown")
-async def shutdown_event():
-    """Очистка при остановке."""
+    
+    yield
+    
+    # Shutdown
     logger.info("👋 Shutting down API...")
+
+app = FastAPI(
+    title="📊 Telegram Ad Reach Predictor API",
+    description="""
+    REST API for predicting Telegram advertisement reach (VIEWS).
+    
+    ## Features
+    - CatBoost Gradient Boosting
+    - Bayesian Target Encoding
+    - Temporal feature engineering
+    - Cold start support for unknown channels
+    
+    ## Metrics
+    - Cross-Validation MAE: ~736 views
+    - Robust predictions for rare channels
+    """,
+    version="2.0.0",
+    contact={
+        "name": "API Support",
+        "email": "zaiczeff.denis@yandex.com"
+    },
+    license_info={
+        "name": "Apache 2.0",
+        "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
+    },
+    lifespan=lifespan
+)
 
 # ============== HELPER FUNCTIONS ==============
 
 def prepare_single_prediction(cpm: float, channel: str, date: str) -> pd.DataFrame:
-    """
-    Подготавливает признаки для одного предсказания.
-    
-    Это упрощенная версия prepare_features_temporal_robust,
-    адаптированная для API (не требует полного трейна).
-    """
-    # Создаем датафрейм
+    """Подготавливает признаки для одного предсказания."""
     df = pd.DataFrame([{
         'CPM': cpm,
         'CHANNEL_NAME': channel,
@@ -293,7 +282,7 @@ def prepare_single_prediction(cpm: float, channel: str, date: str) -> pd.DataFra
     df['sqrt_cpm'] = np.sqrt(df['CPM'])
     df['cpm_squared'] = df['CPM'] ** 2
     
-    # CPM vs quantiles (из global_stats)
+    # CPM vs quantiles
     cpm_quantiles = global_stats.get('cpm_quantiles', [2, 3.5, 8, 50, 200])
     df['cpm_vs_p10'] = df['CPM'] - cpm_quantiles[0]
     df['cpm_vs_p25'] = df['CPM'] - cpm_quantiles[1]
@@ -383,7 +372,7 @@ def prepare_single_prediction(cpm: float, channel: str, date: str) -> pd.DataFra
     df['cpm_vs_dow'] = df['CPM'] - df['dow_cpm_mean']
     df['cpm_vs_month'] = df['CPM'] - df['month_cpm_mean']
     
-    # Список финальных признаков (должен совпадать с тренировкой!)
+    # Список финальных признаков
     features = [
         'CPM', 'log_cpm', 'sqrt_cpm', 'CHANNEL_NAME',
         'cpm_vs_p10', 'cpm_vs_p25', 'cpm_vs_median', 'cpm_vs_p75', 'cpm_vs_p90',
@@ -443,11 +432,7 @@ async def root():
 
 @app.get("/health", response_model=HealthResponse, tags=["General"])
 async def health_check():
-    """
-    Проверка состояния сервиса.
-    
-    Возвращает информацию о загруженности модели и статистик.
-    """
+    """Проверка состояния сервиса."""
     return HealthResponse(
         status="healthy" if model is not None else "degraded",
         model_loaded=model is not None,
@@ -458,28 +443,7 @@ async def health_check():
 
 @app.post("/predict", response_model=PredictionResponse, tags=["Predictions"])
 async def predict_single(request: PredictionRequest):
-    """
-    Предсказание охвата для одной рекламы.
-    
-    ## Параметры:
-    - **cpm**: Цена за 1000 показов (CPM)
-    - **channel**: Название Telegram канала
-    - **date**: Дата публикации рекламы (YYYY-MM-DD)
-    
-    ## Возвращает:
-    - Предсказанное количество просмотров
-    - Информацию о канале
-    - Версию модели
-    
-    ## Пример:
-    ```json
-    {
-      "cpm": 250.5,
-      "channel": "@tech_news",
-      "date": "2025-01-20"
-    }
-    ```
-    """
+    """Предсказание охвата для одной рекламы."""
     if model is None:
         raise HTTPException(
             status_code=503,
@@ -487,14 +451,11 @@ async def predict_single(request: PredictionRequest):
         )
     
     try:
-        # Подготовка признаков
         X = prepare_single_prediction(request.cpm, request.channel, request.date)
         
-        # Предсказание
         pred_log = model.predict(X)[0]
         pred_views = int(max(0, round(np.expm1(pred_log))))
         
-        # Информация о канале
         channel_info = get_channel_info(request.channel)
         
         return PredictionResponse(
@@ -512,11 +473,7 @@ async def predict_single(request: PredictionRequest):
 
 @app.post("/predict/batch", tags=["Predictions"])
 async def predict_batch(request: BatchPredictionRequest):
-    """
-    Batch-предсказания для нескольких реклам сразу.
-    
-    Максимум 100 запросов за раз.
-    """
+    """Batch-предсказания для нескольких реклам сразу."""
     if model is None:
         raise HTTPException(status_code=503, detail="Model not loaded")
     
@@ -550,9 +507,7 @@ async def predict_batch(request: BatchPredictionRequest):
 
 @app.get("/stats/summary", tags=["Statistics"])
 async def get_stats_summary():
-    """
-    Общая статистика модели и данных.
-    """
+    """Общая статистика модели и данных."""
     if global_stats is None:
         raise HTTPException(status_code=503, detail="Statistics not loaded")
     
