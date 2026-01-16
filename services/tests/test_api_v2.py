@@ -1,4 +1,4 @@
-# services/tests/test_api.py
+# services/tests/test_api_v2.py
 
 """
 Тесты для Telegram Ad Predictor API v2.0
@@ -15,16 +15,11 @@ sys.path.insert(0, str(BASE_DIR))
 
 from services.app.ad_app import app
 
-# @pytest.fixture
-# def client():
-#     """Создает тестовый клиент FastAPI."""
-#     return TestClient(app)
 @pytest.fixture
 def client():
     """Создает тестовый клиент FastAPI и принудительно запускает startup события."""
     from services.app.ad_app import app
-    # Использование контекстного менеджера 'with' заставляет TestClient 
-    # выполнить код из @app.on_event("startup") перед началом тестов
+
     with TestClient(app) as c:
         yield c
 

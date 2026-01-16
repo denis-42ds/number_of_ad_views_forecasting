@@ -1,0 +1,39 @@
+# Data files (not needed in container)
+data/*.csv
+submissions/*.csv
+
+# Development files
+.ipynb_checkpoints
+notebooks/
+*.ipynb
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Git
+.git/
+.gitignore
+
+# Documentation
+README.md
+LICENSE
+docs/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Environment
+.env
+venv/
+*.egg-info/
+
+# Large asset files (unless needed)
+assets/*.png
+assets/*.jpg
