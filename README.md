@@ -7,6 +7,8 @@
 
 This project provides an ML-based solution to predict the number of views (reach) for Telegram advertisements based on historical data. Developed for the **[Master of Telegram Ads: Development Edition](https://hackathon.clickise.org/?utm_source=codenrock&utm_medium=banner&utm_campaign=promofree&roistat_visit=2443882)** (Track 2).
 
+> 🏆 **Competition Repository:** [TelegramAds_forecaster_69](https://github.com/hackathonsrus/TelegramAds_forecaster_69)
+
 ## 📊 Project Overview
 
 Planning ad budgets in Telegram often lacks precision. Our goal is to create a tool that allows marketers to estimate potential reach (VIEWS) before launching a campaign, optimizing budget allocation and media planning.
@@ -19,6 +21,15 @@ Planning ad budgets in Telegram often lacks precision. Our goal is to create a t
 * **Temporal-Aware:** Handles data from different time periods
 * **Cold Start Support:** Robust predictions for unknown channels
 * **Bayesian Target Encoding:** Prevents overfitting on rare channels
+
+## 📦 Pre-trained Model & Resources
+
+Due to file size limitations, the trained model and demo video are hosted externally:
+
+- 📥 **Trained Model** (~700 MB): [Download from Google Drive](https://drive.google.com/file/d/1bQYBqKGkiC1Eg5DDGT3TNhn6_aVgIa9M/view?usp=sharing)
+- 🎥 **Demo Screencast**: [Watch on Drive](https://drive.google.com/file/d/1Zj28jyMdX_RO8f147WuFxq8vixKhV_Ba/view?usp=sharing)
+
+See [Quick Start Guide](quickstart.md) for automated download instructions.
 
 ## 🛠️ Tech Stack
 
@@ -37,7 +48,8 @@ Planning ad budgets in Telegram often lacks precision. Our goal is to create a t
 number_of_ad_views_forecasting/
 ├── assets/                        # Visualizations and statistics
 │   ├── global_stats.pkl           # Pre-computed statistics for API
-│   └── global_stats.json          # Fallback JSON statistics
+│   ├── global_stats.json          # Fallback JSON statistics
+│   └── *.png                      # EDA visualizations
 ├── data/                          # Historical data (CSV)
 │   ├── doc-1766653704.csv         # Training data
 │   └── doc-1767096780.csv         # Test data
@@ -54,12 +66,13 @@ number_of_ad_views_forecasting/
 │   ├── app/
 │   │   └── ad_app.py              # FastAPI application
 │   ├── tests/
-│   │   └── test_api_v2.py         # API tests
+│   │   └── test_api.py            # API tests
 │   ├── Dockerfile                 # Container configuration
 │   └── requirements.txt           # Python dependencies
 ├── submissions/                   # Competition submissions
 ├── LICENSE                        # Apache License 2.0
-├── DEPLOY.md                      # Complete guide for deploying the Telegram Ad Predictor API
+├── DEPLOY.md                      # Deployment guide
+├── quickstart.md                  # Quick start instructions
 └── README.md                      # This file
 ```
 
@@ -89,8 +102,8 @@ number_of_ad_views_forecasting/
 
 ```bash
 # Clone the repository
-git clone https://github.com/denis-42ds/number_of_ad_views_forecasting.git
-cd number_of_ad_views_forecasting
+git clone https://github.com/hackathonsrus/TelegramAds_forecaster_69.git
+cd TelegramAds_forecaster_69
 
 # Create virtual environment
 python3.10 -m venv venv
@@ -99,68 +112,58 @@ source venv/bin/activate  # On Windows: venv\Scripts\activate
 # Install dependencies
 pip install --upgrade pip
 pip install -r services/requirements.txt
-
-# Install development dependencies (optional)
-pip install pytest pytest-cov black flake8
 ```
 
 #### Option 2: Docker (Recommended for Production)
 
 ```bash
-# Build the image
+# Build the image and run the container
+make up
+# OR:
 docker build -t telegram-ad-predictor -f services/Dockerfile .
 
-# Run the container
 docker run -d -p 8000:8000 --name ad-api telegram-ad-predictor
-
-# Check logs
-docker logs -f ad-api
 ```
 
-### Training the Model
+See [Quick Start Guide](quickstart.md) for detailed setup instructions.
 
-```bash
-# 1. Train the model
-python src/temporal_aware_pipeline.py
+## 📊 Exploratory Data Analysis
 
-# 2. Save statistics for API
-python src/save_global_stats.py
+### VIEWS Distribution
 
-# Model will be saved to: models/temporal_aware_YYYYMMDD_HHMM.cbm
-# Statistics will be saved to: assets/global_stats.pkl
-```
+![VIEWS Distribution](assets/VIEWS%20distribution.png)
 
-**Training Performance:**
-- Training time: ~40-50 minutes (5-fold CV)
-- Final model training: ~10 minutes
-- Memory usage: ~3-4 GB peak
+The distribution of advertisement views shows a **strong right skew** with most ads receiving fewer than 10,000 views. After log transformation (right), the distribution becomes approximately normal, which justifies our use of `log1p` transformation for model training.
 
-### Running the API
+### CPM vs VIEWS Relationship
 
-#### Local Development
+![CPM vs VIEWS](assets/The%20relationship%20between%20CPM%20and%20VIEWS.png)
 
-```bash
-# Start the API server
-uvicorn services.app.ad_app:app --host 0.0.0.0 --port 8000 --reload
+Surprisingly, **CPM shows almost no linear correlation** with VIEWS (Spearman correlation ≈ 0.04). This suggests that ad pricing is not directly tied to reach, but rather to channel characteristics and audience quality.
 
-# API will be available at: http://localhost:8000
-# Interactive docs: http://localhost:8000/docs
-# Alternative docs: http://localhost:8000/redoc
-```
+### Temporal Patterns
 
-#### Production Deployment
+![Median VIEWS by Time](assets/distribution%20of%20median%20views.png)
 
-```bash
-# Using Docker
-docker run -d \
-  -p 8000:8000 \
-  --name telegram-ad-api \
-  --restart unless-stopped \
-  telegram-ad-predictor
+**Seasonal patterns** are evident:
+- **Peak months:** July-August (summer vacation period)
+- **Low months:** January-February, May-June
+- **Day of week:** Mondays and Saturdays show slightly higher engagement
 
-# Using systemd (Linux)
-# Create /etc/systemd/system/telegram-ad-api.service
-```
+### Channel Analysis
+
+![Top 20 Channels](assets/VIEWS%20distribution%20in%20the%20Top%2020%20channels.png)
+
+The **Top 20 channels** show significant variance in reach, with outliers reaching up to 100K+ views. This heterogeneity motivated our Bayesian target encoding approach to handle channels of different sizes robustly.
+
+### Feature Correlations
+
+![Correlation Matrix](assets/Correlation%20Phik.png)
+
+**Phik correlation** analysis reveals:
+- Strong correlation (0.86) between `CHANNEL_NAME` and `month` - indicating seasonal posting patterns
+- High correlation (0.81) between `CHANNEL_NAME` and `CPM` - channels have consistent pricing
+- Very weak correlation between `VIEWS` and other features - prediction is challenging!
 
 ## 📖 API Usage
 
@@ -198,34 +201,13 @@ curl -X POST "http://localhost:8000/predict" \
 }
 ```
 
-#### Batch Predictions
-
-```bash
-curl -X POST "http://localhost:8000/predict/batch" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "predictions": [
-      {"cpm": 100, "channel": "channel1", "date": "2025-02-01"},
-      {"cpm": 200, "channel": "channel2", "date": "2025-02-02"}
-    ]
-  }'
-```
-
-#### Health Check
-
-```bash
-curl "http://localhost:8000/health"
-```
-
-### Python Client Example
+#### Python Client Example
 
 ```python
 import requests
 
-# Configuration
 API_URL = "http://localhost:8000"
 
-# Single prediction
 response = requests.post(
     f"{API_URL}/predict",
     json={
@@ -237,7 +219,6 @@ response = requests.post(
 
 result = response.json()
 print(f"Predicted views: {result['predicted_views']}")
-print(f"Channel frequency: {result['channel_info']['frequency']}")
 ```
 
 ## 🧪 Testing
@@ -248,9 +229,6 @@ pytest services/tests/test_api.py -v
 
 # Run with coverage
 pytest services/tests/test_api.py --cov=services.app --cov-report=html
-
-# Run specific test
-pytest services/tests/test_api.py::test_predict_known_channel -v
 ```
 
 **Test Coverage:**
@@ -328,68 +306,16 @@ pytest services/tests/test_api.py::test_predict_known_channel -v
 
 ## 🐳 Docker Deployment
 
-### Building the Image
+See [DEPLOY.md](DEPLOY.md) for complete deployment instructions.
+
+### Quick Start
 
 ```bash
-# Standard build
+# Build
 docker build -t telegram-ad-predictor -f services/Dockerfile .
 
-# Build with specific model
-docker build \
-  --build-arg MODEL_FILE=temporal_aware_20260114_1249.cbm \
-  -t telegram-ad-predictor:v2 \
-  -f services/Dockerfile .
-```
-
-### Running in Production
-
-```bash
-# Run with resource limits
-docker run -d \
-  -p 8000:8000 \
-  --name telegram-ad-api \
-  --memory=2g \
-  --cpus=2 \
-  --restart unless-stopped \
-  telegram-ad-predictor
-
-# With custom configuration
-docker run -d \
-  -p 8000:8000 \
-  -e WORKERS=4 \
-  -e LOG_LEVEL=info \
-  --name telegram-ad-api \
-  telegram-ad-predictor
-```
-
-### Docker Compose (Optional)
-
-```yaml
-version: '3.8'
-
-services:
-  api:
-    image: telegram-ad-predictor:latest
-    ports:
-      - "8000:8000"
-    environment:
-      - WORKERS=2
-      - LOG_LEVEL=info
-    deploy:
-      resources:
-        limits:
-          cpus: '2'
-          memory: 2G
-        reservations:
-          cpus: '1'
-          memory: 1G
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
+# Run
+docker run -d -p 8000:8000 --name telegram-ad-api telegram-ad-predictor
 ```
 
 ## 🔍 Troubleshooting
@@ -398,33 +324,22 @@ services:
 
 **1. Model file not found**
 ```bash
-# Check if model exists
-ls models/temporal_aware_*.cbm
-
-# If missing, train the model first
-python src/temporal_aware_pipeline.py
+# Download model from Google Drive (see link above)
+# Extract to models/ directory
+unzip models.zip -d ./
 ```
 
 **2. Statistics not loaded**
 ```bash
 # Generate statistics
 python src/save_global_stats.py
-
-# Verify files exist
-ls assets/global_stats.*
 ```
 
 **3. High memory usage**
 ```bash
-# Reduce batch size in predictions
 # Use single-worker mode
 uvicorn services.app.ad_app:app --workers 1
 ```
-
-**4. Slow predictions**
-- Use Docker with proper resource allocation
-- Consider caching frequently requested channels
-- Enable connection pooling if using as a library
 
 ## 📝 License
 
@@ -440,10 +355,11 @@ Contributions are welcome! Please:
 
 ## 📧 Contact
 
-For questions or support, please open an issue on GitHub or contact the maintainers.
+For questions or support, please open an issue on GitHub.
 
 ## 🙏 Acknowledgments
 
 - Competition organizers: [Master of Telegram Ads](https://hackathon.clickise.org/)
+- Competition repository: [TelegramAds_forecaster_69](https://github.com/hackathonsrus/TelegramAds_forecaster_69)
 - [CatBoost](https://catboost.ai/) team for the excellent ML framework
 - [FastAPI](https://fastapi.tiangolo.com/) team for the modern API framework
